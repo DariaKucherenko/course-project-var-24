@@ -17,8 +17,10 @@
 #define COEF3_F3 60.0    // коэф. 3 формулы 3
 
 #define RC_OK        0
-#define RC_RANGE     1   
-#define RC_LOG_DOM   2   
+#define RC_RANGE     1
+#define RC_LOG_DOM   2
+
+#define CONTROL_FILE "control.txt"
 
 // проверка диапазона х
 int input_x(double x);
@@ -29,10 +31,13 @@ int convert_x_to_q(double x, double* q);
 // контроль по нижней границе LCL
 int check_state(double q);
 
-// среднее первой и второй половины интервала и их разность
+// обработка одного значения X: проверка, преобразование
+int process_single_x(double x, double* q_out);
+
+// среднее первой и второй половины интервала и их разность (заглушка)
 void calc_halves_stats(const double q_values[], int n);
 
-// будущая доп функция
+// будущая доп функция (заглушка)
 void extra_function_stub(void);
 
 
@@ -40,9 +45,10 @@ int main(void)
 {
     setlocale(LC_ALL, ".UTF8");
 
-    double x;        // показание уровня кислорода 
-    double q;        // преобразованное значение уровня кислорода 
-    int    state;    // 0 - НОРМА, 1 - ТРЕВОГА 
+    FILE* fp;
+    double x;        // показание уровня кислорода
+    double q;        // преобразованное значение уровня кислорода
+    int    state;    // 0 - НОРМА, 1 - ТРЕВОГА
     int    rc;
 
     printf(" Добро пожаловать в систему мониторинга кислорода! \n\n");
@@ -53,44 +59,62 @@ int main(void)
     printf("Допустимый диапозон Х: от %.2f до %.2f\n\n", X_MIN, X_MAX);
     printf("*********************************************************************************************************************\n\n");
 
-    //  ввод х 
-    printf("Введите X  : ");
-    scanf("%lf", &x);
-
-    // проверка диапазона х
-    rc = input_x(x);
-    if (rc == RC_RANGE)
+    // открытие файла с исходными значениями
+    fp = fopen(CONTROL_FILE, "r");
+    if (fp == NULL)
     {
-        printf("Ошибка: X вне диапазона %.1f...%.1f\n\n", X_MIN, X_MAX);
-        printf("Состояние программы: завершена (ошибка ввода)\n");
+        printf("Ошибка: не удалось открыть файл %s\n\n", CONTROL_FILE);
+        printf("Состояние программы: завершена (ошибка открытия файла)\n");
         return 1;
     }
 
-    // преобразование х
-    rc = convert_x_to_q(x, &q);
-    if (rc == RC_LOG_DOM)
+    printf("Чтение значений X из файла %s\n\n", CONTROL_FILE);
+
+    // поочередное чтение и обработка значений
+    while (fscanf(fp, "%lf", &x) == 1)
     {
-        printf("Ошибка: при X <= 0 логарифм не определен\n\n");
-        printf("Состояние программы: завершена (ошибка ввода)\n");
+        rc = process_single_x(x, &q);
+
+        // ошибки ввода/преобразования не прерывают обработку остальных значений
+        if (rc == RC_RANGE)
+        {
+            printf("X = %.2f   Ошибка: X вне диапазона %.1f...%.1f   Состояние: ОШИБКА ВВОДА\n\n",
+                x, X_MIN, X_MAX);
+            continue;
+        }
+        if (rc == RC_LOG_DOM)
+        {
+            printf("X = %.2f   Ошибка: при X <= 0 логарифм не определен   Состояние: ОШИБКА ВВОДА\n\n", x);
+            continue;
+        }
+
+        // контроль и вывод состояния
+        state = check_state(q);
+
+        printf("X = %.2f   Q = %.2f   Состояние: ", x, q);
+        switch (state)
+        {
+        case 0:
+            printf("НОРМА\n\n");
+            break;
+        case 1:
+            printf("ТРЕВОГА\n\n");
+            break;
+        default:
+            printf("НЕИЗВЕСТНО\n\n");
+            break;
+        }
+    }
+
+    if (ferror(fp))
+    {
+        printf("Ошибка при чтении файла %s\n\n", CONTROL_FILE);
+        fclose(fp);
+        printf("Состояние программы: завершена (ошибка чтения)\n");
         return 1;
     }
 
-    // контроль и вывод состояния 
-    state = check_state(q);
-
-    printf("X = %.2f   Q = %.2f   Состояние: ", x, q);
-    switch (state)
-    {
-    case 0:
-        printf("НОРМА\n\n");
-        break;
-    case 1:
-        printf("ТРЕВОГА\n\n");
-        break;
-    default:
-        printf("НЕИЗВЕСТНО\n\n");
-        break;
-    }
+    fclose(fp);
 
     printf("Статистика по Q[1..16] \n");
     calc_halves_stats(NULL, 0);
@@ -137,34 +161,31 @@ int check_state(double q)
     return (q < LCL) ? 1 : 0;
 }
 
+int process_single_x(double x, double* q_out)
+{
+    int rc;
+
+    rc = input_x(x);
+    if (rc == RC_RANGE)
+    {
+        return RC_RANGE;
+    }
+
+    rc = convert_x_to_q(x, q_out);
+    if (rc == RC_LOG_DOM)
+    {
+        return RC_LOG_DOM;
+    }
+
+    return RC_OK;
+}
+
 void calc_halves_stats(const double q_values[], int n)
 {
-    if (q_values == NULL || n <= 1)
-    {
-        printf("Массив Q[1..16] пока не передан (функция-заглушка).\n\n");
-        return;
-    }
+    (void)q_values;
+    (void)n;
 
-    int half = n / 2;
-    double sum1 = 0.0;
-    double sum2 = 0.0;
-
-    for (int i = 0; i < half; i++)
-    {
-        sum1 += q_values[i];
-    }
-    for (int i = half; i < n; i++)
-    {
-        sum2 += q_values[i];
-    }
-
-    double avg1 = sum1 / half;
-    double avg2 = sum2 / (n - half);
-    double diff = avg1 - avg2;
-
-    printf("Среднее первой половины: %.2f\n", avg1);
-    printf("Среднее второй половины: %.2f\n", avg2);
-    printf("Разность средних:        %.2f\n\n", diff);
+    printf("Массив Q[1..16] пока не передан (функция-заглушка).\n\n");
 }
 
 void extra_function_stub(void)
