@@ -5,17 +5,15 @@
 #include <locale.h>
 #include "process.h"
 
-/* переменные для статистики */
-double stat_sum = 0.0;  //сумма всех значений
-double stat_min = 0.0;  //минимальное значение массива
-double stat_max = 0.0;  //максимальное значение массива
-int    stat_count = 0;  //сколько значений обработано
-int    stat_alarms = 0; //сколько тревог обработано
+/* статистика */
+double stat_sum = 0.0;
+double stat_min = 0.0;
+double stat_max = 0.0;
+int    stat_count = 0;
+int    stat_alarms = 0;
 
 /**
- * @brief (краткое описание) функция обнуляет статистику
- * функция нужна для обнуления статистика перед вводом с клавиатуры и обработкой файла
- * выносится в отдельную функцию, что бы дважды не прописывать обнуление в case 2 и case 4
+ * @brief обнуляет накопленную статистику
  */
 void stats_reset(void)
 {
@@ -27,11 +25,11 @@ void stats_reset(void)
 }
 
 /**
- * @brief (краткое описание) добавляет одно Q в статистику
- * @param (параметр функции) q Значение Q
- * @param (параметр функции) state Состояние (STATE_NORMAL / STATE_ALARM)
+ * @brief добавляет одно значение Q в статистику
+ * @param q Значение Q
+ * @param state состояние процесса (ProcessState)
  */
-void stats_add(double q, int state)
+void stats_add(double q, ProcessState state)
 {
     if (stat_count == 0)
     {
@@ -50,7 +48,7 @@ void stats_add(double q, int state)
 }
 
 /**
- * @brief (краткое описание) Печатает статистику
+ * @brief печатает накопленную статистику
  */
 void stats_print(void)
 {
@@ -59,7 +57,7 @@ void stats_print(void)
         printf("Статистика: нет данных.\n\n");
         return;
     }
-    printf("*/*/*/*/ Статистика \*\*\*\* \n");
+    printf("--- Статистика ---\n");
     printf("Обработано Q : %d\n", stat_count);
     printf("Среднее Q    : %.2f\n", stat_sum / stat_count);
     printf("Минимум Q    : %.2f\n", stat_min);
@@ -68,9 +66,11 @@ void stats_print(void)
 }
 
 /**
- * @brief (краткое описание) превращает введенные значения Х в число
- * @param (параметр функции) s  - входная строка
- * @return (возвращаемое значение) число double
+ * @brief преобразует строку в число, заменяя запятую на точку
+ *
+ * нужна, потому что atof в локали.UTF8 не понимает запятую
+ * @param s входная строка
+ * @return число типа double
  */
 double parse_number(const char* s)
 {
@@ -86,169 +86,121 @@ double parse_number(const char* s)
 }
 
 /**
- * @brief (краткое описание) читает файл и обрабатывает все значения
- * @param (параметр функции) in  - файловый поток
- * @param (параметр функции) verbose 1 — подробно, 0 — только тревоги
- * @param (параметр функции) lcl  - текущий порог LCL
+ * @brief обрабатывает поток: читает строки, считает Q, контролирует, выводит
+ *
+ * Одна функция и для файла, и для stdin. Если from_keyboard == 1,
+ * строки "stop" и пустые строки завершают/пропускаются, и печатается
+ * приглашение "X = ". Если 0 — обычное чтение файла
+ *
+ * @param in входной поток (файл или stdin)
+ * @param verbose 1 — подробный вывод, 0 — только тревоги
+ * @param lcl текущая нижняя граница LCL
+ * @param ucl текущая верхняя граница UCL
+ * @param from_keyboard 1 — ввод с клавиатуры, 0 — файл
  */
-void process_stream(FILE* in, int verbose, double lcl)
+void process_stream(FILE* in, int verbose, double lcl, double ucl, int from_keyboard)
 {
     char line[256];
     double x, q;
-    int rc, state;
+    ReturnCode rc;
+    ProcessState state;
     int count = 0;
     int line_no = 0;
-    //fscanf с %lf не понимает запятую в русской локали поэтому fgets
-    while (fgets(line, sizeof(line), in) != NULL)
+
+    if (from_keyboard)
     {
-        line_no++;
-        //пропуск пустых строк
-        if (line[0] == '\n' || line[0] == '\0')
-            continue;
-        //проверка является ли полученное значение числом
-        if (!((line[0] >= '0' && line[0] <= '9') || line[0] == '-' || line[0] == '+' || line[0] == '.' || line[0] == ','))
-        {
-            fprintf(stderr, "Строка %d: не число, пропущено\n", line_no);
-            continue;
-        }
-        //вызов функции превращающей полученое значение в число и функции двойной обертки
-        x = parse_number(line);
-        count++;
-        rc = process_single_x(x, &q);
-        //обработка ошибок
-        if (rc == RC_RANGE)
-        {
-            fprintf(stderr, "X = %.2f — ошибка: вне диапазона [%.1f; %.1f]\n",
-                x, X_MIN, X_MAX);
-            continue;
-        }
-        if (rc == RC_LOG_DOM)
-        {
-            fprintf(stderr, "X = %.2f — ошибка: логарифм не определён\n", x);
-            continue;
-        }
-        //определяет состояние и добавляет в статистику
-        state = check_state(q, lcl);
-        stats_add(q, state);
-        //выбор режима отображения - подробно/кратко
-        if (verbose)
-        {
-            printf("X = %.2f  Q = %.2f  %s (LCL=%.2f)\n",
-                x, q, state == STATE_NORMAL ? "НОРМА" : "ТРЕВОГА", lcl);
-        }
-        else if (state == STATE_ALARM)
-        {
-            printf("ТРЕВОГА: X = %.2f  Q = %.2f (LCL=%.2f)\n", x, q, lcl);
-        }
+        printf("\nВводите числа через запятую (например 6,32).\n");
+        printf("Для остановки введите stop и нажмите Enter.\n\n");
     }
-    //если файл пустой
-    if (count == 0)
-        fprintf(stderr, "Предупреждение: не прочитано ни одной записи\n");
-    printf("\n");
-}
 
-/**
- * @brief (краткое описание) функция ввод чисел с клавиатуры до команды stop
- * @param (параметр функции) verbose 1 — подробно, 0 — только тревоги
- * @param (параметр функции) lcl  - текущий порог LCL
- * создается отдельная функция так как разная причина остановки обработки потока данных
- */
-void input_from_keyboard(int verbose, double lcl)
-{
-    char line[256];
-    double x, q;
-    int rc, state;
-
-    printf("\nВводите числа через запятую (например 6,32).\n");
-    printf("Для остановки введите stop и нажмите Enter.\n\n");
-
-    //единица в скобках говорит о том что цикл выполняется пока не попросят выйти, нет крайней точки ввода значений кроме решения пользователя
     while (1)
     {
-        printf("X = ");
-        if (fgets(line, sizeof(line), stdin) == NULL)
+        if (from_keyboard)
+            printf("X = ");
+
+        if (fgets(line, sizeof(line), in) == NULL)
             break;
-        //если строка начинается с stop выходим с цикла (число-длина слова)
-        if (strncmp(line, "stop", 4) == 0)
+
+        line_no++;
+
+        if (from_keyboard && strncmp(line, "stop", 4) == 0)
         {
             printf("Ввод с клавиатуры завершён.\n");
             break;
         }
-        // проверка на пустую строку, потом на то является ли числом , потом диапозоны и расчет по формулам, вывод ошибки
+
         if (line[0] == '\n' || line[0] == '\0')
             continue;
 
         if (!((line[0] >= '0' && line[0] <= '9') || line[0] == '-' || line[0] == '+' || line[0] == '.' || line[0] == ','))
         {
-            fprintf(stderr, "Это не число. Введите число или stop.\n");
+            if (from_keyboard)
+                fprintf(stderr, "Это не число. Введите число или stop.\n");
+            else
+                fprintf(stderr, "Строка %d: не число, пропущено\n", line_no);
             continue;
         }
 
         x = parse_number(line);
-        rc = process_single_x(x, &q);
+        count++;
 
+        rc = check_x_range(x);
         if (rc == RC_RANGE)
         {
             fprintf(stderr, "X = %.2f — ошибка: вне диапазона [%.1f; %.1f]\n",
                 x, X_MIN, X_MAX);
             continue;
         }
+
+        rc = convert_x_to_q(x, &q);
         if (rc == RC_LOG_DOM)
         {
             fprintf(stderr, "X = %.2f — ошибка: логарифм не определён\n", x);
             continue;
         }
 
-        state = check_state(q, lcl);
+        state = check_state(q, lcl, ucl);
         stats_add(q, state);
 
         if (verbose)
         {
-            printf("X = %.2f  Q = %.2f  %s (LCL=%.2f)\n",
-                x, q, state == STATE_NORMAL ? "НОРМА" : "ТРЕВОГА", lcl);
+            printf("X = %.2f  Q = %.2f  %s (LCL=%.2f, UCL=%.2f)\n",
+                x, q, state == STATE_NORMAL ? "НОРМА" : "ТРЕВОГА", lcl, ucl);
         }
         else if (state == STATE_ALARM)
         {
-            printf("ТРЕВОГА: X = %.2f  Q = %.2f (LCL=%.2f)\n", x, q, lcl);
+            printf("ТРЕВОГА: X = %.2f  Q = %.2f (LCL=%.2f, UCL=%.2f)\n", x, q, lcl, ucl);
         }
     }
 
-    printf("\nВыберите пункт меню.\n");
+    if (!from_keyboard && count == 0)
+        fprintf(stderr, "Предупреждение: не прочитано ни одной записи\n");
+
+    if (from_keyboard)
+        printf("\nВыберите пункт меню.\n");
+    else
+        printf("\n");
 }
 
 /**
- * @brief (краткое описание) печатает меню
- */
-void print_menu(void)
-{
-    printf("\n===== МЕНЮ =====\n");
-    printf("1. Настроить LCL\n");
-    printf("2. Ввод с клавиатуры\n");
-    printf("3. Переключить режим (подробный/краткий)\n");
-    printf("4. Обработать файл\n");
-    printf("5. Показать статистику\n");
-    printf("0. Выход\n");
-}
-
-/**
- * @brief (краткое описание) основная часть
- * @param (параметр функции) argc  - количество аргументов
- * @param (параметр функции) argv  - аргументы
- * @return (возвращаемое значение) 0 при успехе
+ * @brief точка входа
+ * @param argc количество аргументов
+ * @param argv аргументы
+ * @return 0 при успехе
  */
 int main(int argc, char* argv[])
 {
     char filename[256] = "control.txt";
-    int verbose = 1;  //режим подробный/краткий
-    int choice; // выбор пункта меню
-    int running = 1;  //флаг цикла меню 1-работаем 0-выходим
+    int verbose = 1;
+    int choice;
+    int running = 1;
     double lcl = LCL;
+    double ucl = UCL;
     FILE* fp;
     int i;
 
     setlocale(LC_ALL, ".UTF8");
 
-    /* если имя файла передано аргументом — копируем его вручную */
     if (argc > 1)
     {
         i = 0;
@@ -261,12 +213,18 @@ int main(int argc, char* argv[])
         printf("Имя файла из аргумента: %s\n", filename);
     }
 
-    printf("Мониторинг кислорода. LCL = %.2f, X в [%.1f; %.1f]\n",
-        lcl, X_MIN, X_MAX);
+    printf("Мониторинг кислорода. LCL = %.2f, UCL = %.2f, X в [%.1f; %.1f]\n",
+        lcl, ucl, X_MIN, X_MAX);
 
-    print_menu();
+    printf("\n===== МЕНЮ =====\n");
+    printf("1. Настроить LCL (нижняя граница)\n");
+    printf("2. Ввод значений с клавиатуры\n");
+    printf("3. Переключить режим (подробный/краткий)\n");
+    printf("4. Обработать файл\n");
+    printf("5. Показать статистику\n");
+    printf("6. Настроить UCL (верхняя граница)\n");
+    printf("0. Выход\n");
 
-    //цикл выбора пункта меню повторяется пока не станет 0
     while (running)
     {
         printf("\nВыбор: ");
@@ -276,7 +234,7 @@ int main(int argc, char* argv[])
             fprintf(stderr, "Нужно ввести число\n");
             continue;
         }
-        //кейс выбора пункта меню
+
         switch (choice)
         {
         case 1:
@@ -294,7 +252,9 @@ int main(int argc, char* argv[])
 
         case 2:
             stats_reset();
-            input_from_keyboard(verbose, lcl);
+            /* сбрасываем перевод строки после scanf, чтобы fgets не прочитал пустоту */
+            while (getchar() != '\n');
+            process_stream(stdin, verbose, lcl, ucl, 1);
             break;
 
         case 3:
@@ -310,13 +270,26 @@ int main(int argc, char* argv[])
                 fprintf(stderr, "Ошибка: не удалось открыть %s\n", filename);
                 break;
             }
-            printf("Чтение из %s (LCL = %.2f)\n", filename, lcl);
-            process_stream(fp, verbose, lcl);
+            printf("Чтение из %s (LCL = %.2f, UCL = %.2f)\n", filename, lcl, ucl);
+            process_stream(fp, verbose, lcl, ucl, 0);
             fclose(fp);
             break;
 
         case 5:
             stats_print();
+            break;
+
+        case 6:
+            printf("Текущий UCL = %.2f. Введите новое значение UCL: ", ucl);
+            if (scanf("%lf", &ucl) != 1)
+            {
+                while (getchar() != '\n');
+                fprintf(stderr, "Нужно ввести число. UCL не изменён (остался %.2f).\n", ucl);
+            }
+            else
+            {
+                printf("Новый UCL = %.2f\n", ucl);
+            }
             break;
 
         case 0:

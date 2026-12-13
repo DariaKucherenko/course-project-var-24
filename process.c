@@ -1,7 +1,6 @@
 #include "process.h"
 #include <math.h>
 
-// проверка диапозона х от 0 до 21
 ReturnCode check_x_range(double x)
 {
     if (x < X_MIN || x > X_MAX)
@@ -9,7 +8,6 @@ ReturnCode check_x_range(double x)
     return RC_OK;
 }
 
-// подсчет значения q и передача его по адресу через принимаемое х
 ReturnCode convert_x_to_q(double x, double* q)
 {
     if (x < X_BREAK1)
@@ -29,19 +27,9 @@ ReturnCode convert_x_to_q(double x, double* q)
     return RC_OK;
 }
 
-// сравнивает посчитанное q с LCL
-ProcessState check_state(double q, double lcl)
+ProcessState check_state(double q, double lcl, double ucl)
 {
-    if (q < lcl)
+    if (q < lcl || q > ucl)
         return STATE_ALARM;
     return STATE_NORMAL;
-}
-
-// вызывает две функции: 1- проверка попадания х в диапозон допустммых значений, 2 - расчет q по х
-ReturnCode process_single_x(double x, double* q_out)
-{
-    ReturnCode rc = check_x_range(x);
-    if (rc != RC_OK)
-        return rc;
-    return convert_x_to_q(x, q_out);
 }
