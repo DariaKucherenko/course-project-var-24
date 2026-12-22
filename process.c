@@ -1,13 +1,13 @@
-#ifdef _MSC_VER
-#define _CRT_SECURE_NO_WARNINGS
-#endif
-
 #include "process.h"
 #include <math.h>
-#include <stdlib.h>
 #include <string.h>
-#include <locale.h>
 
+/**
+ * @brief Проверяет корректность X и вычисляет приведённый показатель Q
+ * @param x Показание датчика, %
+ * @param q Указатель для записи вычисленного значения Q
+ * @return RC_OK при успехе, RC_RANGE или RC_LOG_DOM при ошибке
+ */
 ReturnCode evaluate_x(double x, double* q)
 {
     if (x < X_MIN || x > X_MAX)
@@ -31,6 +31,13 @@ ReturnCode evaluate_x(double x, double* q)
     return RC_OK;
 }
 
+/**
+ * @brief Определяет состояние процесса по Q, нижней и верхней границам
+ * @param q Значение Q
+ * @param lcl Текущая нижняя граница LCL
+ * @param ucl Текущая верхняя граница UCL
+ * @return STATE_NORMAL если lcl <= Q <= ucl, иначе STATE_ALARM
+ */
 ProcessState check_state(double q, double lcl, double ucl)
 {
     if (q < lcl || q > ucl)
@@ -38,6 +45,22 @@ ProcessState check_state(double q, double lcl, double ucl)
     return STATE_NORMAL;
 }
 
+/**
+ * @brief Возвращает текстовое представление состояния процесса
+ * @param state Состояние процесса (ProcessState)
+ * @return Строка "НОРМА" или "ТРЕВОГА"
+ */
+const char* state_to_string(ProcessState state)
+{
+    if (state == STATE_NORMAL)
+        return "НОРМА";
+    return "ТРЕВОГА";
+}
+
+/**
+ * @brief Обнуляет накопленную статистику
+ * @param st Указатель на структуру статистики
+ */
 void stats_reset(Stats* st)
 {
     st->sum = 0.0;
@@ -47,6 +70,12 @@ void stats_reset(Stats* st)
     st->alarms = 0;
 }
 
+/**
+ * @brief Добавляет одно значение Q в статистику
+ * @param st Указатель на структуру статистики
+ * @param q Значение Q
+ * @param state Состояние процесса (ProcessState)
+ */
 void stats_add(Stats* st, double q, ProcessState state)
 {
     if (st->count == 0)
@@ -66,6 +95,10 @@ void stats_add(Stats* st, double q, ProcessState state)
     st->count++;
 }
 
+/**
+ * @brief Печатает накопленную статистику
+ * @param st Указатель на структуру статистики (только чтение)
+ */
 void stats_print(const Stats* st)
 {
     if (st->count == 0)
@@ -81,124 +114,190 @@ void stats_print(const Stats* st)
     printf("Тревог       : %d\n\n", st->alarms);
 }
 
-/* очищает входной буфер клавиатуры (stdin) от оставшихся символов до конца строки */
+/**
+ * @brief Очищает входной буфер stdin до символа новой строки
+ */
+ /* очищает входной буфер клавиатуры (stdin) от оставшихся символов до конца строки */
 void clear_input_line(void)
 {
     //int, а не char используется специально, чтобы функция могла корректно распознать специальный код конца файла EOF
     int ch;
-    while ((ch = getchar()) != '\n' && ch != EOF);
-}
-
-int read_double(const char* prompt, double* out)
-{
-    printf("%s", prompt);
-    if (scanf("%lf", out) != 1)
-    {
-        clear_input_line();
-        return 0;
+    while (1) {
+        ch = getchar();
+        if (ch == '\n' || ch == EOF)
+            break;
     }
-    return 1;
 }
 
-double parse_x(const char* s)
-{
-    char buf[64];
-    char dec_point = localeconv()->decimal_point[0];
-    int i = 0;
 
-    while (s[i] != '\0' && i < 63)
+/**
+ * @brief Проверяет токен как число с поддержкой точки и запятой и без лишних символов в конце
+ * @param token Входная строка-токен
+ * @param out Указатель для записи числа
+ * @return 1 при корректном числе, 0 при ошибке
+ */
+int parse_token_double(const char* token, double* out)
+{
+    double val;
+    char tail;
+    char alt[32];
+    int i;
+
+    if (sscanf(token, "%lf %c", &val, &tail) == 1)
     {
-        if (s[i] == ',' || s[i] == '.')
-            buf[i] = dec_point;
+        *out = val;
+        return 1;
+    }
+
+    for (i = 0; token[i] != '\0' && i < 31; i++)
+    {
+        if (token[i] == '.')
+            alt[i] = ',';
+        else if (token[i] == ',')
+            alt[i] = '.';
         else
-            buf[i] = s[i];
-        i++;
+            alt[i] = token[i];
     }
-    buf[i] = '\0';
+    alt[i] = '\0';
 
-    return atof(buf);
+    if (sscanf(alt, "%lf %c", &val, &tail) == 1)
+    {
+        *out = val;
+        return 1;
+    }
+
+    return 0;
 }
 
-void process_stream(FILE* in, int verbose, double lcl, double ucl, int from_keyboard, Stats* st)
+/**
+ * @brief Обрабатывает одно значение X: расчёт Q, контроль, статистика и вывод
+ * @param x Показание датчика, %
+ * @param lcl Текущая нижняя граница LCL
+ * @param ucl Текущая верхняя граница UCL
+ * @param verbose 1 — подробный вывод, 0 — только тревоги
+ * @param st Указатель на структуру статистики
+ */
+void handle_record(double x, double lcl, double ucl, int verbose, Stats* st)
 {
-    char line[256];
-    double x, q;
+    double q;
     ReturnCode rc;
     ProcessState state;
+
+    /*расчет х*/
+    rc = evaluate_x(x, &q);
+    if (rc == RC_RANGE)
+    {
+        printf("X = %.2f — ошибка: вне диапазона [%.1f; %.1f]\n", x, X_MIN, X_MAX);
+        return;
+    }
+    if (rc == RC_LOG_DOM)
+    {
+        printf("X = %.2f — ошибка: логарифм не определён\n", x);
+        return;
+    }
+    /*определение статуса посчитаного значения*/
+    state = check_state(q, lcl, ucl);
+    stats_add(st, q, state);
+
+    /*выбор режима (подробно/кратко)*/
+    if (verbose)
+    {
+        printf("X = %.2f  Q = %.2f  %s (LCL=%.2f, UCL=%.2f)\n", x, q, state_to_string(state), lcl, ucl);
+    }
+    else if (state == STATE_ALARM)
+    {
+        printf("ТРЕВОГА: X = %.2f  Q = %.2f (LCL=%.2f, UCL=%.2f)\n", x, q, lcl, ucl);
+    }
+}
+
+/**
+ * @brief Обрабатывает поток: читает значения, считает Q, контролирует границы, выводит результат
+ * @param in Входной поток (файл или stdin)
+ * @param verbose 1 — подробный вывод, 0 — только тревоги
+ * @param lcl Текущая нижняя граница LCL
+ * @param ucl Текущая верхняя граница UCL
+ * @param from_keyboard 1 — ввод с клавиатуры, 0 — чтение из файла
+ * @param st Указатель на структуру статистики
+ */
+void process_stream(FILE* in, int verbose, double lcl, double ucl, int from_keyboard, Stats* st)
+{
+    double x;
+    char token[16];
     int count = 0;
-    int line_no = 0;
+    int res;
 
     if (from_keyboard)
     {
-        printf("\nВводите числа через запятую или точку (например 6,32).\n");
+        printf("\nВводите числа (например 6,32 или 6.32).\n");
         printf("Для остановки введите stop и нажмите Enter.\n\n");
-    }
 
-    while (1)
-    {
-        if (from_keyboard)
+        while (1)
+        {
             printf("X = ");
+            res = scanf("%15s", token);
+            if (res != 1)
+                break;
 
-        if (fgets(line, sizeof(line), in) == NULL)
-            break;
+            if (strcmp(token, "stop") == 0)
+            {
+                printf("Ввод с клавиатуры завершён.\n");
+                break;
+            }
 
-        line_no++;
+            if (!parse_token_double(token, &x))
+            {
+                printf("Ошибка: некорректный ввод. Введите число или stop.\n");
+                continue;
+            }
 
-        if (from_keyboard && strncmp(line, "stop", 4) == 0)
-        {
-            printf("Ввод с клавиатуры завершён.\n");
-            break;
-        }
-        /*пустые строки пропускаются*/
-        if (line[0] == '\n' || line[0] == '\0')
-            continue;
-        /*проверяет схожесть начала строки с числом*/
-        if (!((line[0] >= '0' && line[0] <= '9') || line[0] == '-' || line[0] == '+' || line[0] == '.' || line[0] == ','))
-        {
-            if (from_keyboard)
-                fprintf(stderr, "Это не число. Введите число или stop.\n");
-            else
-                fprintf(stderr, "Строка %d: не число, пропущено\n", line_no);
-            continue;
+            count++;
+            handle_record(x, lcl, ucl, verbose, st);
         }
 
-        x = parse_x(line);
-        count++;
+        clear_input_line();
 
-        /*расчет х*/
-        rc = evaluate_x(x, &q);
-        if (rc == RC_RANGE)
-        {
-            fprintf(stderr, "X = %.2f — ошибка: вне диапазона [%.1f; %.1f]\n",
-                x, X_MIN, X_MAX);
-            continue;
-        }
-        if (rc == RC_LOG_DOM)
-        {
-            fprintf(stderr, "X = %.2f — ошибка: логарифм не определён\n", x);
-            continue;
-        }
-        /*определение статуса посчитаного значения*/
-        state = check_state(q, lcl, ucl);
-        stats_add(st, q, state);
+        if (count > 0)
+            printf("Обработано записей: %d\n", count);
+        else
+            printf("Числа не введены\n");
 
-        /*выбор режима (подробно/кратко)*/
-        if (verbose)
-        {
-            printf("X = %.2f  Q = %.2f  %s (LCL=%.2f, UCL=%.2f)\n",
-                x, q, state == STATE_NORMAL ? "НОРМА" : "ТРЕВОГА", lcl, ucl);
-        }
-        else if (state == STATE_ALARM)
-        {
-            printf("ТРЕВОГА: X = %.2f  Q = %.2f (LCL=%.2f, UCL=%.2f)\n", x, q, lcl, ucl);
-        }
+        return;
     }
 
-    if (!from_keyboard && count == 0)
-        fprintf(stderr, "Предупреждение: не прочитано ни одной записи\n");
+    while ((res = fscanf(in, "%15s", token)) == 1)
+    {
+        if (!parse_token_double(token, &x))
+        {
+            printf("Ошибка чтения: некорректное значение '%s'\n", token);
+            break;
+        }
+        count++;
+        handle_record(x, lcl, ucl, verbose, st);
+    }
 
-    if (from_keyboard)
-        printf("\nВыберите пункт меню.\n");
+    if (count == 0)
+        printf("Предупреждение: не прочитано ни одной записи\n");
+}
+
+/**
+ * @brief Настраивает границу контроля (LCL или UCL) через меню
+ * @param name Название границы ("LCL" или "UCL")
+ * @param bound Указатель на изменяемую границу
+ */
+void configure_bound(const char* name, double* bound)
+{
+    double temp_val;
+    printf("Текущий %s = %.2f. ", name, *bound);
+    printf("Введите новое значение: ");
+
+    if (scanf("%lf", &temp_val) != 1)
+    {
+        clear_input_line();
+        printf("Нужно ввести число. %s не изменён (остался %.2f).\n",name, *bound);
+    }
     else
-        printf("\n");
+    {
+        *bound = temp_val;
+        printf("Новый %s = %.2f\n", name, *bound);
+    }
 }

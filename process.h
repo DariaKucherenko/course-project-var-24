@@ -1,6 +1,10 @@
 #ifndef PROCESS_H
 #define PROCESS_H
 
+#ifdef _MSC_VER
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+
 #include <stdio.h>
 
 /** @brief LCL по умолчанию (нижняя граница контроля) */
@@ -49,8 +53,6 @@ typedef struct {
     int alarms;
 } Stats;
 
-
-
 /**
  * @brief Проверяет корректность X и вычисляет приведённый показатель Q
  * @param x Показание датчика, %
@@ -68,7 +70,14 @@ ReturnCode evaluate_x(double x, double* q);
  */
 ProcessState check_state(double q, double lcl, double ucl);
 
-/* --- Потоковая статистика --- */
+/**
+ * @brief Возвращает текстовое представление состояния процесса
+ * @param state Состояние процесса (ProcessState)
+ * @return Строка "НОРМА" или "ТРЕВОГА"
+ */
+const char* state_to_string(ProcessState state);
+
+/* Потоковая статистика  */
 
 /**
  * @brief Обнуляет накопленную статистику
@@ -90,7 +99,7 @@ void stats_add(Stats* st, double q, ProcessState state);
  */
 void stats_print(const Stats* st);
 
-/* --- Ввод и потоковая обработка --- */
+/*  Ввод и потоковая обработка  */
 
 /**
  * @brief Очищает входной буфер stdin до символа новой строки
@@ -98,22 +107,26 @@ void stats_print(const Stats* st);
 void clear_input_line(void);
 
 /**
- * @brief Считывает вещественное число с приглашением и проверкой ввода
- * @param prompt Текст приглашения
- * @param out Указатель для записи считанного числа
- * @return 1 при успешном вводе, 0 при ошибке
+ * @brief Проверяет токен как число с поддержкой точки и запятой и без лишних символов в конце
+ * @param token Входная строка-токен
+ * @param out Указатель для записи числа
+ * @return 1 при корректном числе, 0 при ошибке
  */
-int read_double(const char* prompt, double* out);
+int parse_token_double(const char* token, double* out);
+
 
 /**
- * @brief Преобразует строку в число, приводя разделитель дробной части к текущей локали
- * @param s Входная строка
- * @return Число типа double
+ * @brief Обрабатывает одно значение X: расчёт Q, контроль, статистика и вывод
+ * @param x Показание датчика, %
+ * @param lcl Текущая нижняя граница LCL
+ * @param ucl Текущая верхняя граница UCL
+ * @param verbose 1 — подробный вывод, 0 — только тревоги
+ * @param st Указатель на структуру статистики
  */
-double parse_x(const char* s);
+void handle_record(double x, double lcl, double ucl, int verbose, Stats* st);
 
 /**
- * @brief Обрабатывает поток: читает строки, считает Q, контролирует границы, выводит результат
+ * @brief Обрабатывает поток: читает значения, считает Q, контролирует границы, выводит результат
  * @param in Входной поток (файл или stdin)
  * @param verbose 1 — подробный вывод, 0 — только тревоги
  * @param lcl Текущая нижняя граница LCL
@@ -122,5 +135,12 @@ double parse_x(const char* s);
  * @param st Указатель на структуру статистики
  */
 void process_stream(FILE* in, int verbose, double lcl, double ucl, int from_keyboard, Stats* st);
+
+/**
+ * @brief Настраивает границу контроля (LCL или UCL) через меню
+ * @param name Название границы ("LCL" или "UCL")
+ * @param bound Указатель на изменяемую границу
+ */
+ void configure_bound(const char* name, double* bound);
 
 #endif

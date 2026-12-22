@@ -1,14 +1,9 @@
-#ifdef _MSC_VER
 #define _CRT_SECURE_NO_WARNINGS
-#endif
-
-#ifdef _WIN32
-#include <windows.h>
-#endif
-
 #include <stdio.h>
 #include <locale.h>
 #include "process.h"
+
+
 
 /**
  * @brief Точка входа в программу мониторинга кислорода
@@ -18,13 +13,12 @@
  */
 int main(int argc, char* argv[])
 {
-    char filename[256] = "control.txt";
+    const char* filename = "control.txt";
     int verbose = 1;  //режим вывода
     int choice;  //выбранный пункт меню
     int running = 1;  //флаг работы глав цикла
     double lcl = LCL;
     double ucl = UCL;
-    double temp_val;  //для записи новой границы ULC/LCL
     Stats stats;
     FILE* fp;
 
@@ -35,7 +29,7 @@ int main(int argc, char* argv[])
     /*проверяет отправленное argc (сколько слов в консоле), и если больше 1, то берет имя файл из консоли */
     if (argc > 1)
     {
-        snprintf(filename, sizeof(filename), "%s", argv[1]);
+        filename = argv[1];
         printf("Имя файла из аргумента: %s\n", filename);
     }
 
@@ -65,21 +59,11 @@ int main(int argc, char* argv[])
         switch (choice)
         {
         case 1:
-            printf("Текущий LCL = %.2f. ", lcl);
-            if (read_double("Введите новое значение LCL: ", &temp_val))
-            {
-                lcl = temp_val;
-                printf("Новый LCL = %.2f\n", lcl);
-            }
-            else
-            {
-                fprintf(stderr, "Нужно ввести число. LCL не изменён (остался %.2f).\n", lcl);
-            }
+            configure_bound("LCL", &lcl);
             break;
 
         case 2:
             stats_reset(&stats);
-            clear_input_line();
             process_stream(stdin, verbose, lcl, ucl, 1, &stats);
             break;
 
@@ -98,7 +82,8 @@ int main(int argc, char* argv[])
             }
             printf("Чтение из %s (LCL = %.2f, UCL = %.2f)\n", filename, lcl, ucl);
             process_stream(fp, verbose, lcl, ucl, 0, &stats);
-            fclose(fp);
+            if (fclose(fp) != 0)
+                fprintf(stderr, "Ошибка закрытия %s\n", filename);
             break;
 
         case 5:
@@ -106,16 +91,7 @@ int main(int argc, char* argv[])
             break;
 
         case 6:
-            printf("Текущий UCL = %.2f. ", ucl);
-            if (read_double("Введите новое значение UCL: ", &temp_val))
-            {
-                ucl = temp_val;
-                printf("Новый UCL = %.2f\n", ucl);
-            }
-            else
-            {
-                fprintf(stderr, "Нужно ввести число. UCL не изменён (остался %.2f).\n", ucl);
-            }
+            configure_bound("UCL", &ucl);
             break;
 
         case 0:
