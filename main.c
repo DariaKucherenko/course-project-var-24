@@ -3,8 +3,6 @@
 #include <locale.h>
 #include "process.h"
 
-
-
 /**
  * @brief Точка входа в программу мониторинга кислорода
  * @param argc Количество аргументов командной строки
@@ -14,27 +12,26 @@
 int main(int argc, char* argv[])
 {
     const char* filename = "control.txt";
-    int verbose = 1;  //режим вывода
-    int choice;  //выбранный пункт меню
-    int running = 1;  //флаг работы глав цикла
+    int verbose = 1; 
+    int choice;  
+    int running = 1;  
     double lcl = LCL;
     double ucl = UCL;
     Stats stats;
     FILE* fp;
 
     setlocale(LC_ALL, ".UTF8");
+    setlocale(LC_NUMERIC, "Russian");
 
     stats_reset(&stats);
 
-    /*проверяет отправленное argc (сколько слов в консоле), и если больше 1, то берет имя файл из консоли */
     if (argc > 1)
     {
         filename = argv[1];
         printf("Имя файла из аргумента: %s\n", filename);
     }
 
-    printf("Мониторинг кислорода. LCL = %.2f, UCL = %.2f, X в [%.1f; %.1f]\n",
-        lcl, ucl, X_MIN, X_MAX);
+    printf("Мониторинг кислорода. LCL = %.2f, UCL = %.2f, X в [%.1f; %.1f]\n",lcl, ucl, X_MIN, X_MAX);
 
     printf("\n===== МЕНЮ =====\n");
     printf("1. Настроить LCL (нижняя граница)\n");
@@ -45,14 +42,13 @@ int main(int argc, char* argv[])
     printf("6. Настроить UCL (верхняя граница)\n");
     printf("0. Выход\n");
 
-    /* running-флаг работы глав цикла*/
     while (running)
     {
         printf("\nВыбор: ");
         if (scanf("%d", &choice) != 1)
         {
             clear_input_line();
-            fprintf(stderr, "Нужно ввести число\n");
+            printf("Нужно ввести число\n");
             continue;
         }
 
@@ -77,13 +73,13 @@ int main(int argc, char* argv[])
             fp = fopen(filename, "r");
             if (fp == NULL)
             {
-                fprintf(stderr, "Ошибка: не удалось открыть %s\n", filename);
+                printf("Ошибка: не удалось открыть %s\n", filename);
                 break;
             }
             printf("Чтение из %s (LCL = %.2f, UCL = %.2f)\n", filename, lcl, ucl);
             process_stream(fp, verbose, lcl, ucl, 0, &stats);
             if (fclose(fp) != 0)
-                fprintf(stderr, "Ошибка закрытия %s\n", filename);
+                printf("Ошибка закрытия %s\n", filename);
             break;
 
         case 5:
@@ -100,7 +96,7 @@ int main(int argc, char* argv[])
             break;
 
         default:
-            fprintf(stderr, "Неверный пункт меню\n");
+            printf( "Неверный пункт меню\n");
             break;
         }
     }
