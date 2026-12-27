@@ -25,6 +25,7 @@
 /** @brief Граница 2-й и 3-й формул */
 #define X_BREAK2  8.0
 
+
 /**
  * @brief Коды возврата функций обработки
  */
@@ -42,17 +43,6 @@ typedef enum {
     STATE_ALARM_LOW = 1,   /**< ТРЕВОГА: Q < LCL (ниже нижней границы) */
     STATE_ALARM_HIGH = 2   /**< ТРЕВОГА: Q > UCL (выше верхней границы) */
 } ProcessState;
-
-/**
- * @brief Структура для хранения потоковой статистики по показателю Q
- */
-typedef struct {
-    double sum;
-    double min;
-    double max;
-    int count;
-    int alarms;
-} Stats;
 
 /**
  * @brief Проверяет корректность X и вычисляет приведённый показатель Q
@@ -80,42 +70,23 @@ ProcessState check_state(double q, double lcl, double ucl);
  */
 const char* state_to_string(ProcessState state);
 
-
-/**
- * @brief Обнуляет накопленную статистику
- * @param st Указатель на структуру статистики
- */
-void stats_reset(Stats* st);
-
-/**
- * @brief Добавляет одно значение Q в статистику
- * @param st Указатель на структуру статистики
- * @param q Значение Q
- * @param state Состояние процесса (ProcessState)
- */
-void stats_add(Stats* st, double q, ProcessState state);
-
-/**
- * @brief Печатает накопленную статистику
- * @param st Указатель на структуру статистики (только чтение)
- */
-void stats_print(const Stats* st);
-
-
 /**
  * @brief Очищает входной буфер stdin до символа новой строки
  */
 void clear_input_line(void);
 
 /**
- * @brief Обрабатывает одно значение X: расчёт Q, контроль, статистика
+ * @brief Обрабатывает одно значение X: расчёт Q, контроль, запись в массив
  * @param x Показание датчика, %
  * @param lcl Текущая нижняя граница LCL
  * @param ucl Текущая верхняя граница UCL
  * @param verbose 1 — подробный вывод, 0 — только тревоги
- * @param st Указатель на структуру статистики
+ * @param q_array Массив накопления значений Q
+ * @param q_count Указатель на счётчик фактического количества элементов массива
+ * @param max_q Ёмкость массива q_array
+ * @param alarm_count Указатель на счётчик тревог
  */
-void handle_record(double x, double lcl, double ucl, int verbose, Stats* st);
+void handle_record(double x, double lcl, double ucl, int verbose, double* q_array, int* q_count, int max_q, int* alarm_count);
 
 /**
  * @brief Печатает результат обработки одного значения X
@@ -137,9 +108,12 @@ void print_record(ReturnCode rc, double x, double q, ProcessState state, double 
  * @param lcl Текущая нижняя граница LCL
  * @param ucl Текущая верхняя граница UCL
  * @param from_keyboard 1 — ввод с клавиатуры, 0 — чтение из файла
- * @param st Указатель на структуру статистики
+ * @param q_array Массив накопления значений Q
+ * @param q_count Указатель на счётчик фактического количества элементов массива
+ * @param max_q Ёмкость массива q_array
+ * @param alarm_count Указатель на счётчик тревог
  */
-void process_stream(FILE* in, int verbose, double lcl, double ucl, int from_keyboard, Stats* st);
+void process_stream(FILE* in, int verbose, double lcl, double ucl, int from_keyboard, double* q_array, int* q_count, int max_q, int* alarm_count);
 
 /**
  * @brief Настраивает границу контроля (LCL или UCL) через меню

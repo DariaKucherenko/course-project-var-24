@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <locale.h>
 #include "process.h"
+#include "detail_stats.h"
 
 /**
  * @brief Точка входа в программу мониторинга кислорода
@@ -12,18 +13,19 @@
 int main(int argc, char* argv[])
 {
     const char* filename = "control.txt";
-    int verbose = 1; 
-    int choice;  
-    int running = 1;  
+    int verbose = 1;
+    int choice;
+    int running = 1;
     double lcl = LCL;
     double ucl = UCL;
-    Stats stats;
     FILE* fp;
+
+    double q_array[MAX_Q];
+    int q_count = 0;
+    int alarm_count = 0;
 
     setlocale(LC_ALL, ".UTF8");
     setlocale(LC_NUMERIC, "Russian");
-
-    stats_reset(&stats);
 
     if (argc > 1)
     {
@@ -31,7 +33,8 @@ int main(int argc, char* argv[])
         printf("Имя файла из аргумента: %s\n", filename);
     }
 
-    printf("Мониторинг кислорода. LCL = %.2f, UCL = %.2f, X в [%.1f; %.1f]\n",lcl, ucl, X_MIN, X_MAX);
+    printf("Мониторинг кислорода. LCL = %.2f, UCL = %.2f, X в [%.1f; %.1f]\n",
+        lcl, ucl, X_MIN, X_MAX);
 
     printf("\n===== МЕНЮ =====\n");
     printf("1. Настроить LCL (нижняя граница)\n");
@@ -59,8 +62,10 @@ int main(int argc, char* argv[])
             break;
 
         case 2:
-            stats_reset(&stats);
-            process_stream(stdin, verbose, lcl, ucl, 1, &stats);
+            q_count = 0;
+            alarm_count = 0;
+            process_stream(stdin, verbose, lcl, ucl, 1,
+                q_array, &q_count, MAX_Q, &alarm_count);
             break;
 
         case 3:
@@ -69,7 +74,8 @@ int main(int argc, char* argv[])
             break;
 
         case 4:
-            stats_reset(&stats);
+            q_count = 0;
+            alarm_count = 0;
             fp = fopen(filename, "r");
             if (fp == NULL)
             {
@@ -77,13 +83,14 @@ int main(int argc, char* argv[])
                 break;
             }
             printf("Чтение из %s (LCL = %.2f, UCL = %.2f)\n", filename, lcl, ucl);
-            process_stream(fp, verbose, lcl, ucl, 0, &stats);
+            process_stream(fp, verbose, lcl, ucl, 0,
+                q_array, &q_count, MAX_Q, &alarm_count);
             if (fclose(fp) != 0)
                 printf("Ошибка закрытия %s\n", filename);
             break;
 
         case 5:
-            stats_print(&stats);
+            print_detail_stats(q_array, q_count, alarm_count);
             break;
 
         case 6:
@@ -96,10 +103,11 @@ int main(int argc, char* argv[])
             break;
 
         default:
-            printf( "Неверный пункт меню\n");
+            printf("Неверный пункт меню\n");
             break;
         }
     }
+    
 
     return 0;
 }

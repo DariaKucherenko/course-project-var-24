@@ -62,62 +62,6 @@ const char* state_to_string(ProcessState state)
     return "ТРЕВОГА: значение Q > UCL";
 }
 
-/**
- * @brief Обнуляет накопленную статистику
- * @param st Указатель на структуру статистики
- */
-void stats_reset(Stats* st)
-{
-    st->sum = 0.0;
-    st->min = 0.0;
-    st->max = 0.0;
-    st->count = 0;
-    st->alarms = 0;
-}
-
-/**
- * @brief Добавляет одно значение Q в статистику
- * @param st Указатель на структуру статистики
- * @param q Значение Q
- * @param state Состояние процесса (ProcessState)
- */
-void stats_add(Stats* st, double q, ProcessState state)
-{
-    if (st->count == 0)
-    {
-        st->min = q;
-        st->max = q;
-    }
-    else
-    {
-        if (q < st->min) st->min = q;
-        if (q > st->max) st->max = q;
-    }
-
-    st->sum += q;
-    if (state != STATE_NORMAL)
-        st->alarms++;
-    st->count++;
-}
-
-/**
- * @brief Печатает накопленную статистику
- * @param st Указатель на структуру статистики (только чтение)
- */
-void stats_print(const Stats* st)
-{
-    if (st->count == 0)
-    {
-        printf("Статистика: нет данных.\n\n");
-        return;
-    }
-    printf("--- Статистика ---\n");
-    printf("Обработано Q : %d\n", st->count);
-    printf("Среднее Q    : %.2f\n", st->sum / st->count);
-    printf("Минимум Q    : %.2f\n", st->min);
-    printf("Максимум Q   : %.2f\n", st->max);
-    printf("Тревог       : %d\n\n", st->alarms);
-}
 
 /**
  * @brief Очищает входной буфер stdin до символа новой строки
@@ -133,14 +77,17 @@ void clear_input_line(void)
 }
 
 /**
- * @brief Обрабатывает одно значение X: расчёт Q, контроль, статистика
+ * @brief Обрабатывает одно значение X: расчёт Q, контроль, запись в массив
  * @param x Показание датчика, %
  * @param lcl Текущая нижняя граница LCL
  * @param ucl Текущая верхняя граница UCL
  * @param verbose 1 — подробный вывод, 0 — только тревоги
- * @param st Указатель на структуру статистики
+ * @param q_array Массив накопления значений Q
+ * @param q_count Указатель на счётчик фактического количества элементов массива
+ * @param max_q Ёмкость массива q_array
+ * @param alarm_count Указатель на счётчик тревог
  */
-void handle_record(double x, double lcl, double ucl, int verbose, Stats* st)
+void handle_record(double x, double lcl, double ucl, int verbose, double* q_array, int* q_count, int max_q, int* alarm_count)
 {
     double q = 0.0;
     ReturnCode rc;
@@ -150,7 +97,19 @@ void handle_record(double x, double lcl, double ucl, int verbose, Stats* st)
     if (rc == RC_OK)
     {
         state = check_state(q, lcl, ucl);
-        stats_add(st, q, state);
+
+        if (*q_count < max_q)
+        {
+            q_array[*q_count] = q;
+            (*q_count)++;
+        }
+        else
+        {
+            printf("Предупреждение: массив Q переполнен, последующие значения не будут в него внесены\n");
+        }
+
+        if (state != STATE_NORMAL)
+            (*alarm_count)++;
     }
 
     print_record(rc, x, q, state, lcl, ucl, verbose);
@@ -166,7 +125,7 @@ void handle_record(double x, double lcl, double ucl, int verbose, Stats* st)
  * @param ucl Текущая верхняя граница UCL
  * @param verbose 1 — подробный вывод, 0 — только тревоги
  */
-void print_record(ReturnCode rc, double x, double q, ProcessState state, double lcl, double ucl, int verbose)
+void print_record(ReturnCode rc, double x, double q, ProcessState state,double lcl, double ucl, int verbose)
 {
     if (rc == RC_RANGE)
     {
@@ -181,11 +140,13 @@ void print_record(ReturnCode rc, double x, double q, ProcessState state, double 
 
     if (verbose)
     {
-        printf("X = %.2f  Q = %.2f  %s (LCL=%.2f, UCL=%.2f)\n",x, q, state_to_string(state), lcl, ucl);
+        printf("X = %.2f  Q = %.2f  %s (LCL=%.2f, UCL=%.2f)\n",
+            x, q, state_to_string(state), lcl, ucl);
     }
     else if (state != STATE_NORMAL)
     {
-        printf("%s: X = %.2f  Q = %.2f (LCL=%.2f, UCL=%.2f)\n", state_to_string(state), x, q, lcl, ucl);
+        printf("%s: X = %.2f  Q = %.2f (LCL=%.2f, UCL=%.2f)\n",
+            state_to_string(state), x, q, lcl, ucl);
     }
 }
 
@@ -196,9 +157,12 @@ void print_record(ReturnCode rc, double x, double q, ProcessState state, double 
  * @param lcl Текущая нижняя граница LCL
  * @param ucl Текущая верхняя граница UCL
  * @param from_keyboard 1 — ввод с клавиатуры, 0 — чтение из файла
- * @param st Указатель на структуру статистики
+ * @param q_array Массив накопления значений Q
+ * @param q_count Указатель на счётчик фактического количества элементов массива
+ * @param max_q Ёмкость массива q_array
+ * @param alarm_count Указатель на счётчик тревог
  */
-void process_stream(FILE* in, int verbose, double lcl, double ucl, int from_keyboard, Stats* st)
+void process_stream(FILE* in, int verbose, double lcl, double ucl,int from_keyboard, double* q_array, int* q_count,int max_q, int* alarm_count)
 {
     double x;
     char token[16];
@@ -223,12 +187,12 @@ void process_stream(FILE* in, int verbose, double lcl, double ucl, int from_keyb
 
         if (sscanf(token, "%lf%c", &x, &tail) != 1)
         {
-            printf("Ошибка: неверный формат '%s'. Введите число через запятую%s.\n", token, from_keyboard ? " или stop" : "");
+            printf("Ошибка: неверный формат '%s'. Введите число через запятую%s.\n",token, from_keyboard ? " или stop" : "");
             continue;
         }
 
         count++;
-        handle_record(x, lcl, ucl, verbose, st);
+        handle_record(x, lcl, ucl, verbose, q_array, q_count, max_q, alarm_count);
     }
 
     if (from_keyboard)
